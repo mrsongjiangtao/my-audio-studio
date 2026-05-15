@@ -1,0 +1,64 @@
+name: Build Windows Installer
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find project directory
+        shell: pwsh
+        run: |
+          $spec = Get-ChildItem -Recurse -Filter app.spec | Select-Object -First 1
+          if (-not $spec) { throw "app.spec not found. Please upload the project files." }
+          "PROJECT_DIR=$($spec.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          cd "$env:PROJECT_DIR"
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Download ffmpeg
+        shell: pwsh
+        run: |
+          cd "$env:PROJECT_DIR"
+          New-Item -ItemType Directory -Force -Path vendor | Out-Null
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg-download" -Force
+          $ffmpeg = Get-ChildItem -Path "ffmpeg-download" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe not found" }
+          Copy-Item $ffmpeg.FullName "vendor\ffmpeg.exe" -Force
+
+      - name: Build app
+        shell: pwsh
+        run: |
+          cd "$env:PROJECT_DIR"
+          python -m PyInstaller app.spec --clean --noconfirm
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          cd "$env:PROJECT_DIR"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\setup.iss"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: 听力音频工坊-Setup
+          path: "**/installer_output/听力音频工坊-Setup.exe"
